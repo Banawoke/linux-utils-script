@@ -84,7 +84,7 @@ has_nvidia_gpu() {
         || [[ -d /proc/driver/nvidia ]]
 }
 
-# Crée ou met à jour le raccourci dédié Chromium pour GPU NVIDIA
+# Crée ou met à jour le raccourci dédié Chromium pour GPU NVIDIA (Vulkan + WebGPU)
 setup_nvidia_shortcut() {
     local verbose="${1:-false}"
 
@@ -96,19 +96,20 @@ setup_nvidia_shortcut() {
     local exec_cmd=""
     local exec_new_win=""
     local exec_incognito=""
+    local vk_flags="--ozone-platform=x11 --enable-features=Vulkan --use-vulkan --enable-unsafe-webgpu --ignore-gpu-blocklist"
 
     if flatpak info org.chromium.Chromium &>/dev/null || [[ -d "/var/lib/flatpak/app/org.chromium.Chromium" ]] || [[ -d "${HOME}/.local/share/flatpak/app/org.chromium.Chromium" ]]; then
-        exec_cmd="/usr/bin/env __NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia /usr/bin/flatpak run --branch=stable --arch=x86_64 --command=/app/bin/chromium --file-forwarding org.chromium.Chromium --ozone-platform=x11 @@u %U @@"
-        exec_new_win="/usr/bin/env __NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia /usr/bin/flatpak run --branch=stable --arch=x86_64 --command=/app/bin/chromium org.chromium.Chromium --ozone-platform=x11"
-        exec_incognito="/usr/bin/env __NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia /usr/bin/flatpak run --branch=stable --arch=x86_64 --command=/app/bin/chromium org.chromium.Chromium --ozone-platform=x11 --incognito"
+        exec_cmd="/usr/bin/env __NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia __VK_LAYER_NV_optimus=NVIDIA_only /usr/bin/flatpak run --branch=stable --arch=x86_64 --command=/app/bin/chromium --file-forwarding org.chromium.Chromium ${vk_flags} @@u %U @@"
+        exec_new_win="/usr/bin/env __NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia __VK_LAYER_NV_optimus=NVIDIA_only /usr/bin/flatpak run --branch=stable --arch=x86_64 --command=/app/bin/chromium org.chromium.Chromium ${vk_flags}"
+        exec_incognito="/usr/bin/env __NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia __VK_LAYER_NV_optimus=NVIDIA_only /usr/bin/flatpak run --branch=stable --arch=x86_64 --command=/app/bin/chromium org.chromium.Chromium ${vk_flags} --incognito"
     elif command -v chromium &>/dev/null; then
-        exec_cmd="/usr/bin/env __NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia $(command -v chromium) --ozone-platform=x11 %U"
-        exec_new_win="/usr/bin/env __NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia $(command -v chromium) --ozone-platform=x11"
-        exec_incognito="/usr/bin/env __NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia $(command -v chromium) --ozone-platform=x11 --incognito"
+        exec_cmd="/usr/bin/env __NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia __VK_LAYER_NV_optimus=NVIDIA_only $(command -v chromium) ${vk_flags} %U"
+        exec_new_win="/usr/bin/env __NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia __VK_LAYER_NV_optimus=NVIDIA_only $(command -v chromium) ${vk_flags}"
+        exec_incognito="/usr/bin/env __NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia __VK_LAYER_NV_optimus=NVIDIA_only $(command -v chromium) ${vk_flags} --incognito"
     elif command -v chromium-browser &>/dev/null; then
-        exec_cmd="/usr/bin/env __NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia $(command -v chromium-browser) --ozone-platform=x11 %U"
-        exec_new_win="/usr/bin/env __NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia $(command -v chromium-browser) --ozone-platform=x11"
-        exec_incognito="/usr/bin/env __NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia $(command -v chromium-browser) --ozone-platform=x11 --incognito"
+        exec_cmd="/usr/bin/env __NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia __VK_LAYER_NV_optimus=NVIDIA_only $(command -v chromium-browser) ${vk_flags} %U"
+        exec_new_win="/usr/bin/env __NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia __VK_LAYER_NV_optimus=NVIDIA_only $(command -v chromium-browser) ${vk_flags}"
+        exec_incognito="/usr/bin/env __NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia __VK_LAYER_NV_optimus=NVIDIA_only $(command -v chromium-browser) ${vk_flags} --incognito"
     else
         [[ "$verbose" == "true" ]] && echo "Chromium non trouvé : raccourci NVIDIA ignoré."
         return 0
@@ -122,8 +123,8 @@ Version=1.0
 Name=Chromium (GPU NVIDIA)
 GenericName=Web Browser
 GenericName[fr]=Navigateur Web
-Comment=Access the Internet using discrete NVIDIA GPU
-Comment[fr]=Accéder à Internet avec le GPU dédié NVIDIA
+Comment=Access the Internet using discrete NVIDIA GPU with Vulkan and WebGPU
+Comment[fr]=Accéder à Internet avec le GPU dédié NVIDIA (Vulkan et WebGPU)
 Exec=${exec_cmd}
 StartupWMClass=chromium-browser
 StartupNotify=true
