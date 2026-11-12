@@ -20,6 +20,7 @@
 # 6. Autonome et persistant : installe un watcher systemd --user (Path/Service)
 #    qui s'exécute automatiquement dès qu'un raccourci PWA est créé ou modifié.
 # 7. Suppression des anciens hacks d'accélération matérielle obsolètes.
+# 8. Création automatique d'un raccourci dédié Chromium sur GPU NVIDIA sous Wayland si dGPU détecté.
 
 set -euo pipefail
 
@@ -28,6 +29,7 @@ APP_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 ICON_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor"
 BIN_DIR="${HOME}/.local/bin"
 SYSTEMD_USER_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+NVIDIA_DESKTOP_FILE="${APP_DIR}/org.chromium.Chromium-nvidia.desktop"
 
 INSTALLED_SCRIPT_NAME="hotfix_chromium_pwa.sh"
 INSTALLED_SCRIPT_PATH="${BIN_DIR}/${INSTALLED_SCRIPT_NAME}"
@@ -73,6 +75,85 @@ ensure_flatpak_symlinks() {
             fi
         fi
     done
+}
+
+# Vérifie la présence d'un GPU NVIDIA
+has_nvidia_gpu() {
+    grep -q "0x10de" /sys/bus/pci/devices/*/vendor 2>/dev/null \
+        || command -v nvidia-smi &>/dev/null \
+        || [[ -d /proc/driver/nvidia ]]
+}
+
+# Crée ou met à jour le raccourci dédié Chromium pour GPU NVIDIA
+setup_nvidia_shortcut() {
+    local verbose="${1:-false}"
+
+    if ! has_nvidia_gpu; then
+        [[ "$verbose" == "true" ]] && echo "Aucun GPU NVIDIA détecté : pas de raccourci dédié."
+        return 0
+    fi
+
+    local exec_cmd=""
+    local exec_new_win=""
+    local exec_incognito=""
+
+    if flatpak info org.chromium.Chromium &>/dev/null || [[ -d "/var/lib/flatpak/app/org.chromium.Chromium" ]] || [[ -d "${HOME}/.local/share/flatpak/app/org.chromium.Chromium" ]]; then
+        exec_cmd="/usr/bin/env __NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia /usr/bin/flatpak run --branch=stable --arch=x86_64 --command=/app/bin/chromium --file-forwarding org.chromium.Chromium --ozone-platform=x11 @@u %U @@"
+        exec_new_win="/usr/bin/env __NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia /usr/bin/flatpak run --branch=stable --arch=x86_64 --command=/app/bin/chromium org.chromium.Chromium --ozone-platform=x11"
+        exec_incognito="/usr/bin/env __NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia /usr/bin/flatpak run --branch=stable --arch=x86_64 --command=/app/bin/chromium org.chromium.Chromium --ozone-platform=x11 --incognito"
+    elif command -v chromium &>/dev/null; then
+        exec_cmd="/usr/bin/env __NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia $(command -v chromium) --ozone-platform=x11 %U"
+        exec_new_win="/usr/bin/env __NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia $(command -v chromium) --ozone-platform=x11"
+        exec_incognito="/usr/bin/env __NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia $(command -v chromium) --ozone-platform=x11 --incognito"
+    elif command -v chromium-browser &>/dev/null; then
+        exec_cmd="/usr/bin/env __NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia $(command -v chromium-browser) --ozone-platform=x11 %U"
+        exec_new_win="/usr/bin/env __NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia $(command -v chromium-browser) --ozone-platform=x11"
+        exec_incognito="/usr/bin/env __NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia $(command -v chromium-browser) --ozone-platform=x11 --incognito"
+    else
+        [[ "$verbose" == "true" ]] && echo "Chromium non trouvé : raccourci NVIDIA ignoré."
+        return 0
+    fi
+
+    mkdir -p "$APP_DIR"
+
+    local expected_content
+    expected_content="[Desktop Entry]
+Version=1.0
+Name=Chromium (GPU NVIDIA)
+GenericName=Web Browser
+GenericName[fr]=Navigateur Web
+Comment=Access the Internet using discrete NVIDIA GPU
+Comment[fr]=Accéder à Internet avec le GPU dédié NVIDIA
+Exec=${exec_cmd}
+StartupWMClass=chromium-browser
+StartupNotify=true
+Terminal=false
+Icon=org.chromium.Chromium
+Type=Application
+Categories=Network;WebBrowser;
+MimeType=application/pdf;application/rdf+xml;application/rss+xml;application/xhtml+xml;application/xhtml_xml;application/xml;image/gif;image/jpeg;image/png;image/webp;text/html;text/xml;x-scheme-handler/http;x-scheme-handler/https;
+Actions=new-window;new-private-window;
+PrefersNonDefaultGPU=true
+
+[Desktop Action new-window]
+Name=New Window
+Name[fr]=Nouvelle fenêtre
+Exec=${exec_new_win}
+
+[Desktop Action new-private-window]
+Name=New Incognito Window
+Name[fr]=Nouvelle fenêtre de navigation privée
+Exec=${exec_incognito}"
+
+    # Évite de réécrire le fichier s'il est identique pour ne pas déclencher le watcher systemd
+    if [[ -f "$NVIDIA_DESKTOP_FILE" ]] && [[ "$(<"$NVIDIA_DESKTOP_FILE")" == "$expected_content" ]]; then
+        [[ "$verbose" == "true" ]] && echo "Raccourci Chromium NVIDIA déjà à jour : $NVIDIA_DESKTOP_FILE"
+        return 0
+    fi
+
+    printf '%s\n' "$expected_content" > "$NVIDIA_DESKTOP_FILE"
+    echo "[FIX] Raccourci Chromium NVIDIA configuré : $NVIDIA_DESKTOP_FILE"
+    update-desktop-database "$APP_DIR" 2>/dev/null || true
 }
 
 # Fonction principale de correction des fichiers .desktop
@@ -261,8 +342,9 @@ EOF
     echo ""
     echo "Exécution initiale des correctifs..."
     fix_pwa_desktop_files true
+    setup_nvidia_shortcut true
     echo ""
-    echo "Installation terminée. Vos PWA conserveront désormais leurs icônes automatiquement."
+    echo "Installation terminée. Vos PWA et raccourcis sont configurés."
 }
 
 # Désinstallation de la persistance systemd
@@ -278,6 +360,12 @@ uninstall_systemd_user() {
     if [[ -f "$INSTALLED_SCRIPT_PATH" ]]; then
         rm -f "$INSTALLED_SCRIPT_PATH"
         echo "Script supprimé : $INSTALLED_SCRIPT_PATH"
+    fi
+
+    if [[ -f "$NVIDIA_DESKTOP_FILE" ]]; then
+        rm -f "$NVIDIA_DESKTOP_FILE"
+        echo "Raccourci NVIDIA supprimé : $NVIDIA_DESKTOP_FILE"
+        update-desktop-database "$APP_DIR" 2>/dev/null || true
     fi
 
     echo "Unités systemd désactivées et supprimées."
@@ -314,6 +402,19 @@ show_status() {
     done
 
     echo ""
+    echo "Support GPU NVIDIA :"
+    if has_nvidia_gpu; then
+        echo "  - Matériel NVIDIA    : DÉTECTÉ"
+        if [[ -f "$NVIDIA_DESKTOP_FILE" ]]; then
+            echo "  - Raccourci dédié    : INSTALLÉ ($NVIDIA_DESKTOP_FILE)"
+        else
+            echo "  - Raccourci dédié    : NON INSTALLÉ"
+        fi
+    else
+        echo "  - Matériel NVIDIA    : NON DÉTECTÉ"
+    fi
+
+    echo ""
     echo "Vérification des raccourcis PWA existants :"
     fix_pwa_desktop_files true
 }
@@ -323,14 +424,14 @@ show_help() {
     cat << EOF
 Usage: $(basename "$0") [action]
 
-Corrige les icônes et le regroupement des PWA Chromium / Flatpak sur Wayland (GNOME/Mutter).
+Corrige les icônes/regroupement des PWA Chromium et configure le raccourci GPU NVIDIA dédié.
 
 Actions:
   install       Installe le script dans ~/.local/bin, active le watcher systemd --user
                 et applique les corrections immédiatement. (Action par défaut)
-  fix, run      Exécute la vérification et la correction immédiate des raccourcis PWA.
-  status        Affiche l'état du service systemd et des raccourcis PWA.
-  uninstall     Désactive et supprime le watcher et le service systemd --user.
+  fix, run      Exécute la vérification et la correction immédiate des raccourcis PWA et NVIDIA.
+  status        Affiche l'état du service systemd, des raccourcis PWA et du raccourci NVIDIA.
+  uninstall     Désactive et supprime le watcher, le service systemd --user et le raccourci NVIDIA.
   -h, --help    Affiche cette aide.
 
 Exemples:
@@ -350,6 +451,7 @@ case "$action" in
         ;;
     fix|run)
         fix_pwa_desktop_files "${2:-true}"
+        setup_nvidia_shortcut "${2:-true}"
         ;;
     status)
         show_status
