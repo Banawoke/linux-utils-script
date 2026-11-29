@@ -812,10 +812,10 @@ class SyncEngine:
                     mark_preserved(rel)
                     stats["downloaded"] += 1
 
-        # Rafraîchit les ETags de dossiers après écriture distante pour garder le cache chaud
+        # Rafraîchit uniquement les ETags des branches modifiées pour garder le cache chaud
         if wrote_remote:
             updated_baseline = self.db.load_entries()
-            _, dir_etags = self.fetch_remote_tree(updated_baseline, {}, full_scan=True)
+            _, dir_etags = self.fetch_remote_tree(updated_baseline, dir_etags, full_scan=False)
 
         self.db.replace_dir_etags(dir_etags)
         self.db.commit()
