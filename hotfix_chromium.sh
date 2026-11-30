@@ -9,15 +9,17 @@
 # 2. Icônes vides ou manquantes : Chromium Flatpak écrit souvent dans le fichier .desktop un chemin absolu vers son sandbox
 #    interne (~/.var/app/org.chromium.Chromium/data/icons/...) au lieu du nom standard de l'icône du thème hicolor,
 #    ou alors les icônes ne sont pas résolues par GNOME Shell sur l'hôte.
+# 3. Raccourcis masqués : Chromium/flextop peut ajouter 'NoDisplay=true', cachant la PWA du lanceur.
 #
 # Fonctionnalités de ce script :
 # 1. 100% Espace Utilisateur (aucun droit root / sudo nécessaire).
 # 2. Correction automatique du StartupWMClass selon l'app_id et le profil réel.
 # 3. Correction automatique de la clé Icon= vers le nom standard d'icône hicolor (résolution des chemins sandbox Flatpak).
-# 4. Création préventive des liens symboliques de compatibilité ~/.var/app/*/data/icons -> ~/.local/share/icons.
-# 5. Autonome et persistant : installe un watcher systemd --user (Path/Service)
+# 4. Suppression de NoDisplay=true pour éviter la disparition des raccourcis PWA du menu.
+# 5. Création préventive des liens symboliques de compatibilité ~/.var/app/*/data/icons -> ~/.local/share/icons.
+# 6. Autonome et persistant : installe un watcher systemd --user (Path/Service)
 #    qui s'exécute automatiquement dès qu'un raccourci PWA est créé ou modifié.
-# 6. Suppression des anciens hacks d'accélération matérielle obsolètes.
+# 7. Suppression des anciens hacks d'accélération matérielle obsolètes.
 
 set -euo pipefail
 
@@ -182,12 +184,19 @@ fix_pwa_desktop_files() {
             file_modified=true
         fi
 
+        # 6. Suppression de NoDisplay=true pour réafficher la PWA dans le lanceur
+        if grep -q -E "^NoDisplay=true[[:space:]]*$" "$file"; then
+            sed -i -E "/^NoDisplay=true[[:space:]]*$/d" "$file"
+            echo "[FIX] $app_name : NoDisplay=true supprimé"
+            file_modified=true
+        fi
+
         if [[ "$file_modified" == "true" ]]; then
             ((modified_count++)) || true
         fi
     done
 
-    # 6. Mettre à jour les bases de données et le cache d'icônes si des modifications ont eu lieu
+    # 7. Mettre à jour les bases de données et le cache d'icônes si des modifications ont eu lieu
     if [[ $modified_count -gt 0 ]]; then
         echo "Succès : $modified_count raccourci(s) PWA corrigé(s) (sur $total_count analysé(s))."
         update-desktop-database "$APP_DIR" 2>/dev/null || true
@@ -195,7 +204,7 @@ fix_pwa_desktop_files() {
             gtk-update-icon-cache -q -f -t "$ICON_DIR" 2>/dev/null || true
         fi
     elif [[ "$verbose" == "true" ]]; then
-        echo "Tous les raccourcis PWA ($total_count analysé(s)) ont déjà un StartupWMClass et une icône valides."
+        echo "Tous les raccourcis PWA ($total_count analysé(s)) ont déjà un StartupWMClass, une icône et une visibilité valides."
     fi
 }
 
